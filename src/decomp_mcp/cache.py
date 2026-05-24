@@ -77,7 +77,22 @@ def finalize_artifact(tmp_dir: Path, final_dir: Path, force: bool = False) -> No
         if not force:
             raise FileExistsError(errno.EEXIST, "artifact already exists", str(final_dir))
         shutil.rmtree(final_dir)
+    make_artifact_readable(tmp_dir)
     tmp_dir.replace(final_dir)
+
+
+def make_artifact_readable(path: Path) -> None:
+    for root, dirs, files in os.walk(path):
+        for dirname in dirs:
+            child = Path(root) / dirname
+            if not child.is_symlink():
+                child.chmod(0o755)
+        for filename in files:
+            child = Path(root) / filename
+            if not child.is_symlink():
+                child.chmod(0o644)
+    if not path.is_symlink():
+        path.chmod(0o755)
 
 
 def discard_tmp(tmp_dir: Path) -> None:
@@ -113,4 +128,3 @@ def clear_artifacts(artifacts_dir: Path, target: str = "failed", older_than_days
         removed.append(child.name)
 
     return {"target": target, "removed": len(removed), "artifact_ids": removed}
-
