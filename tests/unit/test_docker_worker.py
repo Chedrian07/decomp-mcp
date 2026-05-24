@@ -5,7 +5,13 @@ from pathlib import Path
 
 import pytest
 
-from decomp_mcp.docker_worker import DockerWorkerRunner, allowed_input_roots, host_output_root, resolve_host_binary_path
+from decomp_mcp.docker_worker import (
+    DockerWorkerRunner,
+    allowed_input_roots,
+    host_output_root,
+    prepare_output_root,
+    resolve_host_binary_path,
+)
 from decomp_mcp.ghidra_runner import decompile_binary
 from decomp_mcp.jadx_runner import decompile_apk
 from decomp_mcp.models import DecompileRequest, JadxRequest
@@ -119,6 +125,15 @@ def test_docker_worker_defaults_to_launch_cwd_for_claude_code(tmp_path: Path, mo
 
     assert allowed_input_roots() == [tmp_path.resolve()]
     assert host_output_root() == (tmp_path / "decompiled").resolve()
+
+
+def test_prepare_output_root_allows_container_user_writes(tmp_path: Path) -> None:
+    output_root = tmp_path / "decompiled"
+
+    prepare_output_root(output_root)
+
+    assert output_root.exists()
+    assert (output_root.stat().st_mode & 0o777) == 0o777
 
 
 def test_docker_worker_blocks_paths_outside_allowed_roots(tmp_path: Path) -> None:

@@ -48,7 +48,7 @@ class DockerWorkerRunner:
         total_timeout_sec: int,
     ) -> dict[str, Any]:
         binary = resolve_host_binary_path(host_binary_path, self.allowed_roots)
-        self.output_root.mkdir(parents=True, exist_ok=True)
+        prepare_output_root(self.output_root)
 
         if shutil.which(self.docker) is None:
             return _worker_start_failure(
@@ -145,6 +145,12 @@ def host_output_root() -> Path:
         return Path(output).expanduser().resolve()
 
     return (Path.cwd() / "decompiled").resolve()
+
+
+def prepare_output_root(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    if not path.is_symlink():
+        path.chmod(0o777)
 
 
 def allowed_input_roots() -> list[Path]:
