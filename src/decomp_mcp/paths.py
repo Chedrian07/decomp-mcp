@@ -67,14 +67,6 @@ def ensure_artifact_dirs(root: Path) -> None:
     (root / ".locks").mkdir(parents=True, exist_ok=True)
 
 
-def display_container_path(path: Path, mounted_root: Path, container_root: str) -> str:
-    try:
-        rel = path.resolve().relative_to(mounted_root.resolve())
-        return str(Path(container_root) / rel)
-    except ValueError:
-        return str(path)
-
-
 def _is_relative_to(path: Path, parent: Path) -> bool:
     try:
         path.relative_to(parent)

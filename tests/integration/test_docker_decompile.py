@@ -67,9 +67,11 @@ def test_docker_mcp_decompiles_hello_and_reuses_cache(tmp_path: Path) -> None:
 
     assert first["status"] in {"ok", "partial"}
     assert first["artifact_dir"].startswith(str(output_dir))
-    assert first["container_artifact_dir"].startswith("/output/")
+    assert first["debug"]["container_artifact_dir"].startswith("/output/")
     assert first["cache_hit"] is False
-    assert second["status"] == "cached"
+    # A cache hit reports the reused artifact's real status, not a generic "cached".
+    assert second["status"] in {"ok", "partial"}
+    assert second["status"] == first["status"]
     assert second["cache_hit"] is True
     assert (artifact_dir / "manifest.json").exists()
     assert index["functions"]
@@ -172,9 +174,9 @@ def test_host_mcp_docker_worker_decompiles_host_path(tmp_path: Path, monkeypatch
     assert first["execution_mode"] == "docker-worker"
     assert first["host_binary_path"] == str(input_dir / "hello")
     assert first["artifact_dir"].startswith(str(output_dir))
-    assert first["container_artifact_dir"].startswith("/output/")
+    assert first["debug"]["container_artifact_dir"].startswith("/output/")
     assert first["status"] in {"ok", "partial"}
-    assert second["status"] == "cached"
+    assert second["status"] == first["status"]
     assert second["cache_hit"] is True
     assert any(function["name"] == "main" for function in index["functions"])
 

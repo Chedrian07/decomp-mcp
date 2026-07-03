@@ -4,7 +4,9 @@ from dataclasses import asdict, dataclass
 from typing import Literal
 
 
-ArtifactStatus = Literal["ok", "partial", "failed", "cached"]
+# A cache hit is signalled by the response's cache_hit flag; status always
+# reflects the artifact's real decompilation quality.
+ArtifactStatus = Literal["ok", "partial", "failed"]
 Profile = Literal["fast", "default", "deep"]
 
 

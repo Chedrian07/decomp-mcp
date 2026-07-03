@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 import platform
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -21,16 +20,20 @@ from .cache import (
 )
 from .hashing import artifact_id as make_artifact_id
 from .hashing import canonical_json_hash, sha256_file
+from .logging_config import get_logger
 from .models import (
     ArtifactOptions,
     ArtifactStats,
     DecompileRequest,
 )
 from .paths import artifacts_root, ghidra_script_dir, input_root, output_root, resolve_binary_path
+from .response import build_response
 
 
 SCHEMA_VERSION = "1.0"
 DEFAULT_GHIDRA_VERSION = "12.0.4"
+
+logger = get_logger("ghidra")
 
 
 def decompile_binary(**kwargs: Any) -> dict[str, Any]:
@@ -83,19 +86,31 @@ class GhidraRunner:
         display_name = request.output_name or binary.stem
         artifact_id = make_artifact_id(display_name, binary_sha256, options_hash)
         final_dir = self.artifacts_dir / artifact_id
+        logger.info(
+            "decompile start artifact_id=%s binary=%s profile=%s total_timeout=%ss force=%s",
+            artifact_id,
+            binary.name,
+            request.profile,
+            total_timeout_sec,
+            request.force,
+        )
 
         with ArtifactLock(self.artifacts_dir, artifact_id):
             if not request.force:
                 cached_manifest = check_cache(final_dir, binary_sha256, options_hash)
                 if cached_manifest is not None:
+                    cached_status = cached_manifest.get("status", "ok")
+                    logger.info(
+                        "decompile cache hit artifact_id=%s status=%s", artifact_id, cached_status
+                    )
                     return self._response(
-                        status="cached",
+                        status=cached_status,
                         artifact_id=artifact_id,
                         artifact_dir=final_dir,
                         binary_sha256=binary_sha256,
                         cache_hit=True,
                         stats=cached_manifest.get("stats", {}),
-                        warnings=[],
+                        warnings=cached_manifest.get("warnings", []),
                     )
 
             tmp_dir = make_tmp_artifact_dir(self.artifacts_dir, artifact_id)
@@ -116,6 +131,13 @@ class GhidraRunner:
                     script_path=script_path,
                 )
                 finalize_artifact(tmp_dir, final_dir, force=True)
+                logger.info(
+                    "decompile done artifact_id=%s status=%s stats=%s warnings=%d",
+                    artifact_id,
+                    result["status"],
+                    result["stats"],
+                    len(result["warnings"]),
+                )
                 return self._response(
                     status=result["status"],
                     artifact_id=artifact_id,
@@ -126,6 +148,7 @@ class GhidraRunner:
                     warnings=result["warnings"],
                 )
             except Exception as exc:
+                logger.exception("decompile failed artifact_id=%s: %s", artifact_id, exc)
                 failure = self._write_runner_failure(
                     request=request,
                     binary=binary,
@@ -423,21 +446,17 @@ class GhidraRunner:
         stats: dict[str, Any],
         warnings: list[str],
     ) -> dict[str, Any]:
-        response_artifact_dir = _host_mapped_path(artifact_dir, self.base_output)
-        return {
-            "status": status,
-            "artifact_id": artifact_id,
-            "artifact_dir": str(response_artifact_dir),
-            "manifest_path": str(response_artifact_dir / "manifest.json"),
-            "index_path": str(response_artifact_dir / "index.json"),
-            "container_artifact_dir": str(artifact_dir),
-            "container_manifest_path": str(artifact_dir / "manifest.json"),
-            "container_index_path": str(artifact_dir / "index.json"),
-            "binary_sha256": binary_sha256,
-            "cache_hit": cache_hit,
-            "stats": stats,
-            "warnings": warnings,
-        }
+        return build_response(
+            engine="ghidra",
+            status=status,
+            artifact_id=artifact_id,
+            artifact_dir=artifact_dir,
+            base_output=self.base_output,
+            binary_sha256=binary_sha256,
+            cache_hit=cache_hit,
+            stats=stats,
+            warnings=warnings,
+        )
 
 
 def _analyze_headless_path() -> Path:
@@ -507,17 +526,6 @@ def _append_log(path: Path, text: str) -> None:
 
 def _redacted_command(command: list[str]) -> str:
     return " ".join(command)
-
-
-def _host_mapped_path(path: Path, container_output_root: Path) -> Path:
-    host_root = os.environ.get("DECOMP_MCP_HOST_OUTPUT_ROOT")
-    if not host_root:
-        return path
-    try:
-        relative = path.resolve().relative_to(container_output_root.resolve())
-    except ValueError:
-        return path
-    return Path(host_root) / relative
 
 
 def _execution_mode() -> str:

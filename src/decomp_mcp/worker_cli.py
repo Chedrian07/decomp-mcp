@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 import sys
 
+from .logging_config import configure_logging
+
 
 def main() -> None:
+    configure_logging()
     try:
         payload = json.load(sys.stdin)
         engine = payload.pop("engine", "ghidra")
@@ -28,6 +31,7 @@ def main() -> None:
         json.dump(
             {
                 "status": "failed",
+                "engine": None,
                 "artifact_id": None,
                 "artifact_dir": None,
                 "manifest_path": None,
@@ -36,6 +40,16 @@ def main() -> None:
                 "cache_hit": False,
                 "stats": {},
                 "warnings": [str(exc)],
+                "next_steps": [
+                    "The worker rejected the request before decompiling. Check the warnings field "
+                    "for the cause (usually a bad path or unknown engine)."
+                ],
+                "highlights": [],
+                "debug": {
+                    "container_artifact_dir": None,
+                    "container_manifest_path": None,
+                    "container_index_path": None,
+                },
             },
             sys.stdout,
         )

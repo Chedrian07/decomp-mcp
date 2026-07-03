@@ -55,6 +55,7 @@ class DockerWorkerRunner:
                 binary=binary,
                 output_root=self.output_root,
                 warning=f"Docker command not found: {self.docker}",
+                engine=engine,
             )
 
         container_binary_path = Path("/input") / binary.name
@@ -81,6 +82,7 @@ class DockerWorkerRunner:
                 binary=binary,
                 output_root=self.output_root,
                 warning=f"Docker worker timed out after {timeout} seconds",
+                engine=engine,
             )
 
         if completed.stdout.strip():
@@ -98,7 +100,9 @@ class DockerWorkerRunner:
                 return result
 
         warning = f"Docker worker exited with code {completed.returncode}: {_short_stderr(completed.stderr)}"
-        return _worker_start_failure(binary=binary, output_root=self.output_root, warning=warning)
+        return _worker_start_failure(
+            binary=binary, output_root=self.output_root, warning=warning, engine=engine
+        )
 
     def _docker_command(self, binary: Path) -> list[str]:
         command = [
@@ -186,7 +190,7 @@ def resolve_host_binary_path(binary_path: str, roots: list[Path]) -> Path:
     return resolved
 
 
-def _worker_start_failure(binary: Path, output_root: Path, warning: str) -> dict[str, Any]:
+def _worker_start_failure(binary: Path, output_root: Path, warning: str, engine: str) -> dict[str, Any]:
     binary_sha256 = ""
     try:
         binary_sha256 = sha256_file(binary)
@@ -194,6 +198,7 @@ def _worker_start_failure(binary: Path, output_root: Path, warning: str) -> dict
         pass
     return {
         "status": "failed",
+        "engine": engine,
         "artifact_id": None,
         "artifact_dir": str(output_root / "artifacts"),
         "manifest_path": None,
@@ -202,6 +207,17 @@ def _worker_start_failure(binary: Path, output_root: Path, warning: str) -> dict
         "cache_hit": False,
         "stats": {},
         "warnings": [warning],
+        "next_steps": [
+            "The Docker worker never produced an artifact. Confirm Docker is installed and the "
+            "worker image is built "
+            "(docker build --platform linux/amd64 -t decomp-mcp:0.1.0 .), then retry.",
+        ],
+        "highlights": [],
+        "debug": {
+            "container_artifact_dir": None,
+            "container_manifest_path": None,
+            "container_index_path": None,
+        },
         "execution_mode": "docker-worker",
         "host_binary_path": str(binary),
     }

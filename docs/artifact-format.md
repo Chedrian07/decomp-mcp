@@ -24,3 +24,7 @@ Required files:
 `combined/all.c` exists only when `single_file=true`.
 
 Metadata files are intentionally shallow. They help triage a binary without turning this project into a broad Ghidra analysis API.
+
+## Tool Response vs. Artifact Files
+
+The MCP tool response is separate from these on-disk files and never includes source bodies. It carries `status`, `cache_hit`, `engine`, `artifact_dir`/`manifest_path`/`index_path` (host paths), `highlights` (entry-point candidates), `next_steps` (guidance), `stats`, `warnings`, and a `debug` object holding in-container paths. Read `index_path` first, then open only the per-function/per-class files you need. See the README "Response Shape" section.

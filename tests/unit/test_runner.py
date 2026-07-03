@@ -43,8 +43,12 @@ def test_runner_creates_artifact_and_cache_with_fake_analyzer(tmp_path: Path, mo
     assert (artifact_dir / "sections.json").exists()
     assert (artifact_dir / "symbols.json").exists()
     assert (artifact_dir / "functions" / "00401120_main.c").exists()
-    assert second["status"] == "cached"
+    # A cache hit reports the reused artifact's real status, not a generic "cached".
+    assert second["status"] == "ok"
     assert second["cache_hit"] is True
+    assert first["cache_hit"] is False
+    assert any(fn["name"] == "main" for fn in first["highlights"])
+    assert first["next_steps"]
 
 
 def test_runner_returns_failed_artifact_when_analyzer_missing(tmp_path: Path, monkeypatch) -> None:
@@ -86,7 +90,7 @@ def test_runner_maps_response_paths_to_host_output_root(tmp_path: Path, monkeypa
 
     assert result["artifact_dir"].startswith(str(host_output))
     assert result["manifest_path"].startswith(str(host_output))
-    assert result["container_artifact_dir"].startswith(str(output_root))
+    assert result["debug"]["container_artifact_dir"].startswith(str(output_root))
 
 
 def test_runner_uses_profile_default_timeouts(tmp_path: Path, monkeypatch) -> None:

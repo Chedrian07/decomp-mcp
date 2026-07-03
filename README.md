@@ -7,7 +7,7 @@
 
 Both tools accept a single input path, run the engine inside the worker, and write reproducible decompilation artifacts under an output directory.
 
-The MCP response never includes decompiled source bodies. It returns artifact paths, cache state, stats, and warnings so a coding agent can read only the files it needs.
+The MCP response never includes decompiled source bodies. It returns artifact paths, cache state, stats, warnings, entry-point `highlights`, and `next_steps` guidance so a coding agent can read only the files it needs. See [Response Shape](#response-shape).
 
 ## Recommended Deployment
 
@@ -172,7 +172,25 @@ Important parameters:
 - `max_classes`: cap the number of indexed classes
 - `single_file`: also write `combined/all.java`
 
-The response shape is identical to `decompile_binary` (`status`, `artifact_id`, `artifact_dir`, `manifest_path`, `index_path`, `binary_sha256`, `cache_hit`, `stats`, `warnings`). Class-level details live in `index.json`/`index.jsonl` under a `classes` array. See `docs/jadx-artifact-format.md`.
+The response shape is identical to `decompile_binary` (see [Response Shape](#response-shape)). Class-level details live in `index.json`/`index.jsonl` under a `classes` array. See `docs/jadx-artifact-format.md`.
+
+## Response Shape
+
+Both `decompile_binary` and `decompile_apk` return the same top-level object. It never contains source; it points at the files the agent should read next.
+
+- `status`: `ok` (no function/class *failed* — but some may be intentionally skipped by `filter_regex`/`max_functions`/`min_function_size`/`include_autonamed` or `classes_filter`/`max_classes`, so check `stats.skipped` and the per-item status in `index.json`), `partial` (some functions/classes failed — see `failures.json`), or `failed` (nothing usable). On a cache hit this reflects the *reused* artifact's real quality, not a generic "cached".
+- `cache_hit`: `true` when a prior matching artifact was reused instead of re-running the engine.
+- `engine`: `ghidra` or `jadx` (`null` in an early worker-start failure before an engine is dispatched).
+- `artifact_id`: stable id derived from name, input sha256, and options.
+- `artifact_dir`, `manifest_path`, `index_path`: host-visible paths to read. Read `index_path` first, then open only the `functions/*.c` (or `sources/**/*.java`) files you need.
+- `highlights`: a short list of entry-point candidates (e.g. `main`/`entry`/exports for binaries, `*Activity`/`*Main` for APKs) to start from.
+- `next_steps`: human-readable guidance for the returned `status`, including recovery hints (e.g. retry with `profile="deep"` or a larger timeout on a timeout failure).
+- `binary_sha256`, `stats`, `warnings`: triage details.
+- `debug`: in-container paths (`container_artifact_dir`, …) that are only meaningful inside the worker; ignore these on the host.
+
+Long decompiles (especially `profile="deep"`) emit periodic MCP progress notifications so the client's tool timeout does not fire mid-run.
+
+Set `DECOMP_MCP_LOG_LEVEL` (e.g. `DEBUG`) to control server/worker log verbosity; logs go to stderr and never contain secrets.
 
 ### `clear_cache`
 

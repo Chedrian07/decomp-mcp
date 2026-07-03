@@ -48,8 +48,10 @@ def test_jadx_runner_creates_artifact_and_caches(tmp_path: Path, monkeypatch) ->
     assert hello["status"] == "ok"
     assert hello["is_inner"] is False
 
-    assert second["status"] == "cached"
+    assert second["status"] == "ok"
     assert second["cache_hit"] is True
+    assert first["cache_hit"] is False
+    assert first["next_steps"]
 
 
 def test_jadx_runner_returns_failed_when_jadx_missing(tmp_path: Path, monkeypatch) -> None:
@@ -153,7 +155,7 @@ def test_jadx_runner_maps_response_to_host_output_root(tmp_path: Path, monkeypat
 
     assert result["artifact_dir"].startswith(str(host_output))
     assert result["manifest_path"].startswith(str(host_output))
-    assert result["container_artifact_dir"].startswith(str(output_root))
+    assert result["debug"]["container_artifact_dir"].startswith(str(output_root))
 
 
 def _request(**overrides):
