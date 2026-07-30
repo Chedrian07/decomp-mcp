@@ -9,3 +9,4 @@ AGENTS.md
 tests/samples/hello
 binaries/
 decompiled/
+.scratch/

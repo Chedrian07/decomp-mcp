@@ -34,6 +34,16 @@ def ghidra_script_dir() -> Path:
     return Path("/app/ghidra_scripts")
 
 
+def ida_script_dir() -> Path:
+    configured = os.environ.get("DECOMP_MCP_IDA_SCRIPT_DIR")
+    if configured:
+        return Path(configured)
+    local = repo_root() / "ida_scripts"
+    if local.exists():
+        return local
+    return Path("/app/ida_scripts")
+
+
 def resolve_binary_path(binary_path: str, root: Path | None = None) -> Path:
     if not binary_path:
         raise ValueError("binary_path is required")

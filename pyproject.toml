@@ -1,7 +1,7 @@
 [project]
 name = "decomp-mcp"
 version = "0.1.0"
-description = "File-first Ghidra headless decompilation artifact MCP server"
+description = "File-first headless decompilation artifact MCP server (Ghidra, jadx, IDA Pro)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

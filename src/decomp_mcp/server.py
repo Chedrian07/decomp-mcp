@@ -9,9 +9,10 @@ from pydantic import Field
 
 from .ghidra_runner import clear_cache as clear_cache_impl
 from .ghidra_runner import decompile_binary as decompile_binary_impl
+from .ida_runner import decompile_ida as decompile_ida_impl
 from .jadx_runner import decompile_apk as decompile_apk_impl
 from .logging_config import configure_logging, get_logger
-from .models import DecompileRequest, JadxRequest
+from .models import DecompileRequest, IdaRequest, JadxRequest
 
 
 mcp = FastMCP("decomp-mcp")
@@ -234,6 +235,139 @@ async def decompile_apk(
 
 
 @mcp.tool()
+async def decompile_ida(
+    binary_path: Annotated[
+        str,
+        Field(
+            description=(
+                "Host path to the native binary (ELF/Mach-O/PE) to decompile, under an "
+                "allowed input root. IDA always runs on the host, never in the Docker "
+                "worker, so this is a host path in every execution mode."
+            )
+        ),
+    ],
+    output_name: Annotated[
+        str | None,
+        Field(description="Human-friendly artifact name; defaults to the binary's stem."),
+    ] = None,
+    force: Annotated[
+        bool,
+        Field(description="Regenerate the artifact even if a matching cached one exists."),
+    ] = False,
+    profile: Annotated[
+        Literal["fast", "default", "deep"],
+        Field(
+            description=(
+                "Timeout preset used when total_timeout_sec is omitted. "
+                "fast=300s, default=1200s, deep=3600s."
+            )
+        ),
+    ] = "default",
+    include_autonamed: Annotated[
+        bool,
+        Field(description="Include IDA auto-named functions (sub_*/nullsub_*) in the output."),
+    ] = True,
+    filter_regex: Annotated[
+        str | None,
+        Field(description="Only decompile functions whose NAME matches this regex."),
+    ] = None,
+    min_function_size: Annotated[
+        int,
+        Field(description="Skip functions smaller than this many bytes."),
+    ] = 0,
+    max_functions: Annotated[
+        int | None,
+        Field(description="Cap the number of functions decompiled (useful for huge binaries)."),
+    ] = None,
+    max_function_size: Annotated[
+        int,
+        Field(
+            description=(
+                "Skip functions larger than this many bytes; 0 disables the cap. Hex-Rays "
+                "runs as an uninterruptible in-process call, so this is the only way to "
+                "avoid stalling on a pathological function short of the total timeout."
+            )
+        ),
+    ] = 0,
+    single_file: Annotated[
+        bool,
+        Field(description="Also write combined/all.c with every decompiled function concatenated."),
+    ] = False,
+    run_auto_analysis: Annotated[
+        bool,
+        Field(
+            description=(
+                "Run IDA's full auto-analysis before decompiling. Turning this off is much "
+                "faster but yields far worse pseudocode."
+            )
+        ),
+    ] = True,
+    keep_idb: Annotated[
+        bool,
+        Field(
+            description=(
+                "Keep the generated database at idb/<name>.i64 inside the artifact so it can "
+                "be reopened in IDA or an idalib MCP server. Not part of the cache key: a "
+                "cached artifact keeps whatever its first run produced, so use force=true to "
+                "change it."
+            )
+        ),
+    ] = True,
+    total_timeout_sec: Annotated[
+        int | None,
+        Field(description="Overall IDA subprocess timeout; overrides the profile default."),
+    ] = None,
+    ctx: Context | None = None,
+) -> dict:
+    """Decompile a native binary with IDA Pro (Hex-Rays) into a reusable, file-first artifact.
+
+    Same contract as decompile_binary — this returns paths and a triage summary, NOT
+    source. Read `index_path` (index.json) for the full function list, then open only
+    the `functions/*.c` files you need.
+
+    Use this instead of decompile_binary when you want Hex-Rays output specifically, or
+    as a second opinion on functions Ghidra failed on. Both native engines write the
+    same artifact layout, so their index.json files have identical fields — but match
+    functions up by NAME, not address: the two engines pick different image bases for
+    position-independent binaries, so the same function often has different addresses
+    in a Ghidra artifact and an IDA one.
+
+    Requirements: IDA Pro 9.0+ installed on the host, launched once to accept the
+    license, with the `idapro` (idalib) wheel installed and activated. Point
+    DECOMP_MCP_IDA_PYTHON at that interpreter if it is not the one running this server.
+    Runs are serialized because idalib holds one database and one license seat per
+    process. If the response warns that idalib is unavailable, that setup is missing.
+
+    Repeated calls with the same binary and options return the cached artifact
+    unless force=true.
+    """
+    kwargs = dict(
+        binary_path=binary_path,
+        output_name=output_name,
+        force=force,
+        profile=profile,
+        include_autonamed=include_autonamed,
+        filter_regex=filter_regex,
+        min_function_size=min_function_size,
+        max_functions=max_functions,
+        max_function_size=max_function_size,
+        single_file=single_file,
+        run_auto_analysis=run_auto_analysis,
+        keep_idb=keep_idb,
+        total_timeout_sec=total_timeout_sec,
+    )
+    total = IdaRequest(**kwargs).effective_total_timeout_sec()
+    return await _run_tool(
+        ctx=ctx,
+        tool_name="decompile_ida",
+        target=binary_path,
+        profile=profile,
+        total_timeout_sec=total,
+        fn=lambda: decompile_ida_impl(**kwargs),
+    )
+
+
+@mcp.tool()
 def clear_cache(
     target: Annotated[
         Literal["all", "failed"],
@@ -246,8 +380,8 @@ def clear_cache(
 ) -> dict:
     """Delete cached decompilation artifacts under the active output root.
 
-    Engine-agnostic: Ghidra and jadx artifacts share one artifact root. Returns the
-    number and ids of removed artifacts. This is fast and does not need progress
+    Engine-agnostic: Ghidra, jadx, and IDA artifacts share one artifact root. Returns
+    the number and ids of removed artifacts. This is fast and does not need progress
     reporting, so it stays synchronous.
     """
     result = clear_cache_impl(target=target, older_than_days=older_than_days)

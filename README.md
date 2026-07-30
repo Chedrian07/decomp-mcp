@@ -1,11 +1,14 @@
 # decomp-mcp
 
-`decomp-mcp` is a file-first MCP server for headless decompilation. It supports two engines bundled in the same Docker image:
+`decomp-mcp` is a file-first MCP server for headless decompilation. It supports three engines:
 
 - **Ghidra** for native binaries (ELF, Mach-O, PE) — exposed via `decompile_binary`
 - **jadx** for Android/Java inputs (APK, DEX, JAR, AAR, AAB, CLASS) — exposed via `decompile_apk`
+- **IDA Pro** (Hex-Rays, via idalib) for native binaries — exposed via `decompile_ida`
 
-Both tools accept a single input path, run the engine inside the worker, and write reproducible decompilation artifacts under an output directory.
+Ghidra and jadx are bundled in the same Docker image. IDA is different: it cannot be redistributed in an image and its license is tied to the host it was activated on, so `decompile_ida` always runs against an IDA installation on the host. See [Local IDA Mode](#local-ida-mode).
+
+Every tool accepts a single input path, runs the engine, and writes reproducible decompilation artifacts under an output directory.
 
 The MCP response never includes decompiled source bodies. It returns artifact paths, cache state, stats, warnings, entry-point `highlights`, and `next_steps` guidance so a coding agent can read only the files it needs. See [Response Shape](#response-shape).
 
@@ -107,6 +110,43 @@ docker run -i --rm \
 
 In this mode, call `decompile_binary` with a container path such as `/input/hello`.
 
+## Local IDA Mode
+
+`decompile_ida` never uses the Docker worker. IDA cannot be shipped inside a redistributable image, and an activated license is bound to its host, so the IDA engine always spawns a host subprocess:
+
+```text
+Coding agent
+  -> host decomp-mcp MCP server
+    -> <ida python> ida_scripts/decompile_artifacts.py
+      -> idalib (libidalib) + Hex-Rays
+      -> host artifact output directory
+```
+
+Requirements:
+
+- IDA Pro 9.0 or newer installed on the host, launched at least once to accept the license terms
+- The `idapro` wheel from `<IDA>/idalib/python` installed (`pip install idapro*.whl`) and activated (`python <IDA>/py-activate-idalib.py`)
+- A Hex-Rays decompiler license for the target architecture; without one, `decompile_ida` still writes `index.json` and the metadata files but no pseudocode, and says so in `warnings`
+
+Because idalib is single-threaded, opens exactly one database per process, and holds a license seat while that database is open, the engine runs in a throwaway child process and IDA runs are serialized across the artifact root.
+
+Environment variables:
+
+- `DECOMP_MCP_IDA_PYTHON`: interpreter that has the `idapro` wheel. Defaults to the interpreter running the server, which is usually *not* the right one — the wheel typically lives in whichever Python you ran `pip install idapro*.whl` with
+- `DECOMP_MCP_IDA_INSTALL_DIR`: IDA installation directory; exported to the child as `IDADIR`, overriding `~/.idapro/ida-config.json`. Leave unset to use the activated install
+- `DECOMP_MCP_IDA_SCRIPT_DIR`: directory holding `decompile_artifacts.py`. Only needed when `decomp-mcp` is installed outside its source tree
+
+Example:
+
+```bash
+export DECOMP_MCP_IDA_PYTHON="$HOME/.pyenv/versions/3.12.11/bin/python3"
+export DECOMP_MCP_ALLOWED_INPUT_ROOTS="$HOME/rev"
+export DECOMP_MCP_HOST_OUTPUT_ROOT="$HOME/decompiled"
+uv run decomp-mcp
+```
+
+Input roots stay read-only: IDA always writes its database next to the file it opens, so the runner copies the input into the artifact's `idb/` directory and opens the copy. The copy is deleted afterwards; the resulting `idb/<name>.i64` is kept unless you pass `keep_idb=false`, so you can reopen the analysed database in the IDA GUI or hand it to an idalib-based MCP server instead of re-analysing.
+
 ## Local Ghidra Mode
 
 For development, you can run without Docker if Ghidra and JDK are installed locally.
@@ -137,9 +177,10 @@ Each artifact contains:
 - `index.json`: function list without pseudocode bodies
 - `index.jsonl`: one compact function record per line
 - `failures.json`: failed function decompilations
-- `functions/*.c`: per-function Ghidra pseudocode
+- `functions/*.c`: per-function pseudocode (Ghidra or Hex-Rays, depending on the engine)
 - `imports.json`, `exports.json`, `strings.json`, `sections.json`, `symbols.json`: lightweight static metadata
-- `logs/runner.log`, `logs/ghidra.log`: execution logs
+- `logs/runner.log` plus the engine log (`logs/ghidra.log` or `logs/ida.log`): execution logs
+- `idb/<name>.i64`: the analysed IDA database, for `decompile_ida` artifacts with `keep_idb=true`
 
 ## Tools
 
@@ -174,13 +215,27 @@ Important parameters:
 
 The response shape is identical to `decompile_binary` (see [Response Shape](#response-shape)). Class-level details live in `index.json`/`index.jsonl` under a `classes` array. See `docs/jadx-artifact-format.md`.
 
+### `decompile_ida`
+
+Runs IDA Pro's Hex-Rays decompiler on a native binary via idalib and creates or reuses an artifact. Requires a host IDA install; see [Local IDA Mode](#local-ida-mode).
+
+Important parameters:
+
+- `binary_path`: always a host path, in every execution mode
+- `force`, `profile`, `single_file`, `include_autonamed`, `filter_regex`, `min_function_size`, `max_functions`, `total_timeout_sec`: same meaning as `decompile_binary`
+- `max_function_size`: skip functions larger than this many bytes; `0` (default) disables the cap. There is no per-function timeout equivalent to Ghidra's `function_timeout_sec` — Hex-Rays runs as an uninterruptible in-process call, so a size cap is the only way to avoid stalling on a pathological function short of `total_timeout_sec`
+- `run_auto_analysis`: run IDA's full auto-analysis first (default true). Disabling it is much faster and much worse
+- `keep_idb`: keep the analysed database at `idb/<name>.i64` (default true). Deliberately *not* part of the cache key, so a cached artifact keeps whatever its first run produced; use `force=true` to change it
+
+The artifact layout matches `decompile_binary` exactly, so the two native engines' `index.json` files have identical fields. Match functions across engines by **name, not address**: the engines choose different image bases for position-independent binaries, so the same function usually has different addresses in a Ghidra artifact and an IDA one.
+
 ## Response Shape
 
-Both `decompile_binary` and `decompile_apk` return the same top-level object. It never contains source; it points at the files the agent should read next.
+`decompile_binary`, `decompile_apk`, and `decompile_ida` all return the same top-level object. It never contains source; it points at the files the agent should read next.
 
 - `status`: `ok` (no function/class *failed* — but some may be intentionally skipped by `filter_regex`/`max_functions`/`min_function_size`/`include_autonamed` or `classes_filter`/`max_classes`, so check `stats.skipped` and the per-item status in `index.json`), `partial` (some functions/classes failed — see `failures.json`), or `failed` (nothing usable). On a cache hit this reflects the *reused* artifact's real quality, not a generic "cached".
 - `cache_hit`: `true` when a prior matching artifact was reused instead of re-running the engine.
-- `engine`: `ghidra` or `jadx` (`null` in an early worker-start failure before an engine is dispatched).
+- `engine`: `ghidra`, `jadx`, or `ida` (`null` in an early worker-start failure before an engine is dispatched).
 - `artifact_id`: stable id derived from name, input sha256, and options.
 - `artifact_dir`, `manifest_path`, `index_path`: host-visible paths to read. Read `index_path` first, then open only the `functions/*.c` (or `sources/**/*.java`) files you need.
 - `highlights`: a short list of entry-point candidates (e.g. `main`/`entry`/exports for binaries, `*Activity`/`*Main` for APKs) to start from.
@@ -194,7 +249,7 @@ Set `DECOMP_MCP_LOG_LEVEL` (e.g. `DEBUG`) to control server/worker log verbosity
 
 ### `clear_cache`
 
-Deletes failed artifacts or all artifacts under the active artifact output root. Engine-agnostic — Ghidra and jadx artifacts share the same artifact root and cache rules.
+Deletes failed artifacts or all artifacts under the active artifact output root. Engine-agnostic — Ghidra, jadx, and IDA artifacts share the same artifact root and cache rules.
 
 ## No Filesystem Companion Required
 

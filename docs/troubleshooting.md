@@ -2,7 +2,7 @@
 
 ## No artifact is created
 
-Check `logs/runner.log` and `logs/ghidra.log` inside the artifact directory, or failed artifact directory.
+Check `logs/runner.log` and the engine log (`logs/ghidra.log`, `logs/jadx.log`, or `logs/ida.log`) inside the artifact directory, or failed artifact directory.
 
 In `docker-worker` mode, first check that:
 
@@ -13,7 +13,37 @@ In `docker-worker` mode, first check that:
 
 ## Cache did not hit
 
-Cache keys include the binary SHA256, Ghidra version, decomp-mcp version, script SHA256, and selected options.
+Cache keys include the binary SHA256, engine version, decomp-mcp version, script SHA256, and selected options.
+
+For `decompile_ida`, `keep_idb` is deliberately excluded from the key, so flipping it alone reuses the cached artifact. Use `force=true` to rebuild with or without the database.
+
+## `decompile_ida` warns that idalib is unavailable
+
+The warning names the interpreter that failed to `import idapro`. Fix it in this order:
+
+1. Install the wheel: `pip install <IDA>/idalib/python/idapro*.whl`.
+2. Activate it: `python <IDA>/py-activate-idalib.py`. This writes the install path into `~/.idapro/ida-config.json`.
+3. Point the server at that interpreter: `DECOMP_MCP_IDA_PYTHON=/path/to/python`. The default is the interpreter running the MCP server, which usually is not the one holding the wheel.
+
+To confirm the setup outside `decomp-mcp`:
+
+```bash
+"$DECOMP_MCP_IDA_PYTHON" -c "import idapro; print(idapro.get_ida_install_dir(), idapro.get_library_version())"
+```
+
+`IDADIR` overrides the config file; `DECOMP_MCP_IDA_INSTALL_DIR` is exported to the child process as `IDADIR`. idalib needs IDA 9.0 or newer — earlier versions have no idalib at all.
+
+## `decompile_ida` produced no pseudocode
+
+If `warnings` says the Hex-Rays decompiler is unavailable, the license does not cover the target architecture (an x86-only decompiler license cannot decompile the ARM64 code in an Android `.so`, for example). `index.json` and the metadata files are still written, so strings/imports/symbols triage works; the pseudocode does not.
+
+## `decompile_ida` says IDA could not open the input
+
+IDA always creates its database next to the file it opens, so the runner copies the input into the artifact's `idb/` directory first. This error means that directory was not writable — check the permissions on `DECOMP_MCP_HOST_OUTPUT_ROOT`.
+
+## `decompile_ida` runs feel serialized
+
+They are. idalib is single-threaded, holds one database per process, and occupies a license seat while that database is open, so the runner takes a global lock (`.locks/ida-engine.lock` under the artifact root) around each IDA subprocess. Concurrent `decompile_binary`/`decompile_apk` calls are unaffected.
 
 ## MCP client breaks
 

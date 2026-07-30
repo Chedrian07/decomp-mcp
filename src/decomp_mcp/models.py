@@ -107,6 +107,54 @@ class ArtifactStats:
 
 
 @dataclass(frozen=True)
+class IdaRequest:
+    binary_path: str
+    output_name: str | None = None
+    force: bool = False
+    profile: Profile = "default"
+    include_autonamed: bool = True
+    filter_regex: str | None = None
+    min_function_size: int = 0
+    max_functions: int | None = None
+    single_file: bool = False
+    total_timeout_sec: int | None = None
+    max_function_size: int = 0
+    run_auto_analysis: bool = True
+    keep_idb: bool = True
+
+    def normalized(self) -> dict[str, object]:
+        data = asdict(self)
+        data["profile"] = self.profile
+        return data
+
+    def effective_total_timeout_sec(self) -> int:
+        value = self.total_timeout_sec
+        if value is None:
+            value = PROFILE_ANALYSIS_TIMEOUTS[self.profile]
+        return _bounded_timeout(value, MAX_TOTAL_TIMEOUT_SEC)
+
+
+@dataclass(frozen=True)
+class IdaArtifactOptions:
+    ida_version: str
+    decomp_mcp_version: str
+    script_sha256: str
+    profile: Profile
+    include_autonamed: bool
+    filter_regex: str | None
+    min_function_size: int
+    max_functions: int | None
+    single_file: bool
+    max_function_size: int
+    run_auto_analysis: bool
+
+    def to_hash_payload(self) -> dict[str, object]:
+        payload = asdict(self)
+        payload["engine"] = "ida"
+        return payload
+
+
+@dataclass(frozen=True)
 class JadxRequest:
     binary_path: str
     output_name: str | None = None

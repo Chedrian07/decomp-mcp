@@ -8,8 +8,12 @@ This is the default deployment for Claude Code, OpenCode, Codex, and other codin
 MCP client
   -> decomp-mcp running on host
     -> docker worker container
-      -> Ghidra headless
+      -> Ghidra headless / jadx
+    -> host subprocess              (decompile_ida only)
+      -> idalib + Hex-Rays
 ```
+
+`decompile_binary` and `decompile_apk` run in the Docker worker. `decompile_ida` cannot: IDA is not redistributable in an image and its license is bound to the host it was activated on, so the IDA engine always runs as a host subprocess. All three write into the same artifact root. See the README's "Local IDA Mode" section for setup.
 
 The MCP server accepts a host `binary_path`, validates it against `DECOMP_MCP_ALLOWED_INPUT_ROOTS`, mounts the binary's parent directory read-only as `/input`, mounts `DECOMP_MCP_HOST_OUTPUT_ROOT` as `/output`, and returns host artifact paths.
 

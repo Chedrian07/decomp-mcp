@@ -10,12 +10,18 @@ def test_ctx_excluded_from_tool_input_schemas() -> None:
     tools = anyio.run(server.mcp.list_tools)
     by_name = {t.name: t for t in tools}
 
-    for name in ("decompile_binary", "decompile_apk"):
+    for name in ("decompile_binary", "decompile_apk", "decompile_ida"):
         props = by_name[name].inputSchema.get("properties", {})
         assert "ctx" not in props, f"{name} leaked the injected ctx param into its schema"
 
     assert "binary_path" in by_name["decompile_binary"].inputSchema.get("properties", {})
     assert "apk_path" in by_name["decompile_apk"].inputSchema.get("properties", {})
+
+    ida_props = by_name["decompile_ida"].inputSchema.get("properties", {})
+    assert "binary_path" in ida_props
+    # IDA-only knobs, and no Ghidra-only per-function timeout that IDA cannot honour.
+    assert {"max_function_size", "run_auto_analysis", "keep_idb"} <= set(ida_props)
+    assert "function_timeout_sec" not in ida_props
 
 
 def test_safe_progress_without_ctx_is_noop() -> None:

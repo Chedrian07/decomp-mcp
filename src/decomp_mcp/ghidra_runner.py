@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import os
 import platform
 import subprocess
@@ -16,7 +15,6 @@ from .cache import (
     clear_artifacts,
     finalize_artifact,
     make_tmp_artifact_dir,
-    read_json,
 )
 from .hashing import artifact_id as make_artifact_id
 from .hashing import canonical_json_hash, sha256_file
@@ -26,6 +24,7 @@ from .models import (
     ArtifactStats,
     DecompileRequest,
 )
+from .native_artifact import stats_from_artifact_dir, status_from_stats
 from .paths import artifacts_root, ghidra_script_dir, input_root, output_root, resolve_binary_path
 from .response import build_response
 
@@ -287,8 +286,8 @@ class GhidraRunner:
             atomic_write_json(failures_path, {"artifact_id": artifact_id, "failures": []})
         self._write_empty_metadata_outputs(tmp_dir, artifact_id)
 
-        stats = _stats_from_artifact(tmp_dir, duration_sec=round(time.monotonic() - started, 3))
-        status = _status_from_stats(stats, completed.returncode, warnings)
+        stats = stats_from_artifact_dir(tmp_dir, duration_sec=round(time.monotonic() - started, 3))
+        status = status_from_stats(stats, completed.returncode, warnings)
         if stats.failed:
             warnings.append(f"{stats.failed} functions failed to decompile; see failures.json")
 
@@ -465,57 +464,6 @@ def _analyze_headless_path() -> Path:
         return Path(configured)
     ghidra_home = Path(os.environ.get("GHIDRA_HOME", "/opt/ghidra"))
     return ghidra_home / "support" / "analyzeHeadless"
-
-
-def _stats_from_artifact(artifact_dir: Path, duration_sec: float) -> ArtifactStats:
-    index_path = artifact_dir / "index.json"
-    try:
-        index = read_json(index_path)
-    except (OSError, json.JSONDecodeError):
-        return ArtifactStats(duration_sec=duration_sec)
-
-    functions = index.get("functions", [])
-    ok = 0
-    failed = 0
-    skipped = 0
-    for function in functions:
-        status = function.get("status")
-        if status == "ok":
-            ok += 1
-        elif status == "failed":
-            failed += 1
-        elif isinstance(status, str) and status.startswith("skipped"):
-            skipped += 1
-    return ArtifactStats(
-        functions_total=len(functions),
-        decompiled_ok=ok,
-        failed=failed,
-        skipped=skipped,
-        imports_total=_count_json_array(artifact_dir / "imports.json", "imports"),
-        exports_total=_count_json_array(artifact_dir / "exports.json", "exports"),
-        strings_total=_count_json_array(artifact_dir / "strings.json", "strings"),
-        sections_total=_count_json_array(artifact_dir / "sections.json", "sections"),
-        symbols_total=_count_json_array(artifact_dir / "symbols.json", "symbols"),
-        duration_sec=duration_sec,
-    )
-
-
-def _count_json_array(path: Path, key: str) -> int:
-    try:
-        value = read_json(path).get(key, [])
-    except (OSError, json.JSONDecodeError):
-        return 0
-    return len(value) if isinstance(value, list) else 0
-
-
-def _status_from_stats(stats: ArtifactStats, returncode: int, warnings: list[str]) -> str:
-    if returncode != 0:
-        return "failed"
-    if stats.failed > 0:
-        return "partial"
-    if any("did not produce index.json" in warning for warning in warnings):
-        return "failed"
-    return "ok"
 
 
 def _append_log(path: Path, text: str) -> None:

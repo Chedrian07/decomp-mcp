@@ -25,6 +25,7 @@ _ENTRYPOINT_NAMES = {
     "WinMain",
     "wWinMain",
     "DllMain",
+    "DllEntryPoint",
     "_main",
 }
 
@@ -105,6 +106,12 @@ def next_steps_for(engine: str, status: str, warnings: list[str]) -> list[str]:
                     "Set show_bad_code=true to emit the partial method bodies (a larger timeout "
                     "will not fix logical decompile failures)."
                 )
+            elif engine == "ida":
+                steps.append(
+                    "Some functions failed to decompile; see failures.json under artifact_dir. "
+                    "Hex-Rays failures are usually structural rather than timeouts, so try the "
+                    "other native engine (decompile_binary) on those addresses instead."
+                )
             else:
                 steps.append(
                     "Some functions failed to decompile; see failures.json under artifact_dir. "
@@ -116,6 +123,8 @@ def next_steps_for(engine: str, status: str, warnings: list[str]) -> list[str]:
     if any("timed out" in (warning or "").lower() for warning in warnings):
         if engine == "jadx":
             scope = "classes_filter/max_classes"
+        elif engine == "ida":
+            scope = "filter_regex/max_functions/max_function_size"
         else:
             scope = "filter_regex/max_functions"
         return [
@@ -137,12 +146,13 @@ def highlights_for(engine: str, artifact_dir: Path) -> list[dict[str, Any]]:
     try:
         if engine == "jadx":
             return _jadx_highlights(artifact_dir)
-        return _ghidra_highlights(artifact_dir)
+        # Ghidra and IDA share the function-based index shape.
+        return _native_highlights(artifact_dir)
     except Exception:
         return []
 
 
-def _ghidra_highlights(artifact_dir: Path) -> list[dict[str, Any]]:
+def _native_highlights(artifact_dir: Path) -> list[dict[str, Any]]:
     index = _read_index(artifact_dir)
     functions = index.get("functions", []) if isinstance(index, dict) else []
     candidates = [
