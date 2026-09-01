@@ -552,8 +552,16 @@ else
 fi
 
 DOCKER_BIN=$(resolve_docker_bin || true)
-[ -n "$DOCKER_BIN" ] || die "docker CLI not found.
+if [ -z "$DOCKER_BIN" ]; then
+  # A dry run is a preview, so report the gap instead of refusing to plan.
+  if [ "$OPT_DRY_RUN" -eq 1 ]; then
+    warn "docker CLI not found; a real run would stop here"
+    DOCKER_BIN="docker"
+  else
+    die "docker CLI not found.
      Install Docker Desktop, OrbStack, colima or podman-docker, then re-run ./setup.sh"
+  fi
+fi
 
 DOCKER_HOST_ARCH=""
 if [ "$OPT_DRY_RUN" -eq 1 ]; then
@@ -799,8 +807,9 @@ smoke_full() {
     die "could not generate the smoke-test sample at $sample"
   # Leave a copy for manual experiments, but never overwrite a user's own file.
   if [ ! -e "$REPO_DIR/binaries/hello" ]; then
-    mkdir -p "$REPO_DIR/binaries" 2>/dev/null &&
+    if mkdir -p "$REPO_DIR/binaries" 2>/dev/null; then
       cp "$sample" "$REPO_DIR/binaries/hello" 2>/dev/null || true
+    fi
   fi
 
   info "decompiling a generated sample through the Docker worker (~20s)"

@@ -28,8 +28,12 @@ jobs:
       - name: Show the bash under test
         run: /bin/bash --version | head -1
       - name: Lint setup.sh
+        # Pinned: the runner's preinstalled shellcheck drifts from what
+        # contributors lint with locally, and the two disagree on SC2015.
         if: matrix.os == 'ubuntu-latest'
-        run: shellcheck -S style setup.sh
+        run: |
+          docker run --rm -v "$PWD:/mnt" -w /mnt \
+            koalaman/shellcheck:v0.11.0 -S style setup.sh
       - name: Help works with a POSIX sh
         run: /bin/sh ./setup.sh --help
       - name: Config generation works with the system bash
