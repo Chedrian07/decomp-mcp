@@ -12,6 +12,42 @@ Every tool accepts a single input path, runs the engine, and writes reproducible
 
 The MCP response never includes decompiled source bodies. It returns artifact paths, cache state, stats, warnings, entry-point `highlights`, and `next_steps` guidance so a coding agent can read only the files it needs. See [Response Shape](#response-shape).
 
+## Quick Start
+
+```bash
+git clone <this repo> && cd decomp-mcp
+./setup.sh
+```
+
+`setup.sh` does the whole install: it resolves (or installs) `uv`, syncs the project environment, builds the `linux/amd64` worker image with Ghidra and jadx, writes a ready-to-use `.mcp.json`, and then decompiles a generated sample end to end to prove the chain works. Nothing has to be path-edited by hand — the generated config embeds absolute paths to this checkout, to `uv`, and to `docker`.
+
+Start your coding agent from the directory that received the config and the `decomp` server is there. Binaries under that directory can be decompiled; artifacts land in `./decompiled`.
+
+Useful flags:
+
+| Flag | Effect |
+|---|---|
+| `--target DIR` | Write `.mcp.json` into another workspace instead of this checkout |
+| `--skip-build` | Reuse the existing worker image |
+| `--rebuild` | Build with `--no-cache --pull` |
+| `--smoke MODE` | `none`, `handshake`, or `full` (default) |
+| `--input-root DIR` | Pin the allowed input root instead of using the client's cwd |
+| `--output-root DIR` | Pin the artifact output root instead of `<client cwd>/decompiled` |
+| `--client NAME` | Also register a global config: `codex`, `claude-desktop`, `opencode` |
+| `--no-approve` | Skip pre-approving the server in `.claude/settings.local.json` |
+| `--dry-run` | Show every step and path, write nothing |
+| `--print-config` | Print the generated `.mcp.json` and exit |
+
+By default `setup.sh` writes only `.mcp.json` and `.claude/settings.local.json` inside `--target`. Global client configuration files are touched only when you pass `--client`, and every such write is backed up first.
+
+Re-running is safe. An unchanged config is left alone (no new backup), an existing config keeps its other servers and its file mode, and `--client=codex` refuses rather than appending a duplicate TOML table. If `docker build` fails but a usable image is already present, `setup.sh` reuses it only when the failure was a network error — and says so in the summary rather than reporting a clean success.
+
+`--client=claude-desktop` pins absolute input and output roots, because Claude Desktop launches MCP servers from `/`; without pinning, the allowed input root would be the whole filesystem. It still needs a `filesystem` companion server to read the artifacts back — see `.mcp.claude-desktop.json.example`.
+
+The default engine is Ghidra, via `docker-worker` execution mode and the `decompile_binary` tool. IDA is host-only and is deliberately not configured by `setup.sh`; see [Local IDA Mode](#local-ida-mode).
+
+The rest of this README documents the manual equivalents of what `setup.sh` automates.
+
 ## Recommended Deployment
 
 For Claude Code, OpenCode, Codex, and similar coding agents, run `decomp-mcp` as a local host MCP server and let it start a hardened Docker worker for each decompile job.
@@ -28,6 +64,8 @@ This keeps the product as one MCP server while still avoiding a host Ghidra/JDK 
 
 ## Build Worker Image
 
+`./setup.sh` builds this for you. To build it directly:
+
 ```bash
 docker build --platform linux/amd64 -t decomp-mcp:0.1.0 .
 ```
@@ -38,29 +76,45 @@ The pinned jadx release is also SHA256-verified during the image build. If you c
 
 ## Client MCP Configuration
 
-For Claude Code, OpenCode, Codex, and other coding-agent clients with native file reading, use only the `decomp` MCP server. The client reads returned `manifest_path`, `index_path`, and selected `functions/*.c` files with its own file tools.
+`./setup.sh` generates this file. Run `./setup.sh --print-config` to see exactly what it would write. This section explains the result.
 
-The coding-agent example intentionally avoids `DECOMP_MCP_ALLOWED_INPUT_ROOTS` and `DECOMP_MCP_HOST_OUTPUT_ROOT`. With no explicit roots, `decomp-mcp` uses the MCP server's launch cwd as the allowed input root and writes artifacts to `./decompiled`. The `uv run --project` form keeps that cwd as the client workspace while still running this project.
+For Claude Code, OpenCode, Codex, and other coding-agent clients with native file reading, use only the `decomp` MCP server. The client reads returned `manifest_path`, `index_path`, and selected `functions/*.c` files with its own file tools.
 
 ```json
 {
   "mcpServers": {
     "decomp": {
-      "command": "uv",
+      "command": "/opt/homebrew/bin/uv",
       "args": [
         "run",
+        "--frozen",
         "--project",
         "/Users/me/decomp-mcp",
         "decomp-mcp"
-      ]
+      ],
+      "env": {
+        "DECOMP_MCP_EXECUTION_MODE": "docker-worker",
+        "DECOMP_MCP_DOCKER_IMAGE": "decomp-mcp:0.1.0",
+        "DECOMP_MCP_DOCKER_COMMAND": "/usr/local/bin/docker",
+        "DECOMP_MCP_ALLOWED_INPUT_ROOTS": "",
+        "DECOMP_MCP_HOST_OUTPUT_ROOT": "",
+        "DECOMP_MCP_OUTPUT_ROOT": ""
+      }
     }
   }
 }
 ```
 
+Why it looks like that:
+
+- **Absolute `command` and `DECOMP_MCP_DOCKER_COMMAND`.** A GUI-launched client runs with a minimal `PATH` (`/usr/bin:/bin:/usr/sbin:/sbin`), which contains neither `uv` nor `docker`. A bare `"uv"` fails to spawn there, and a bare `docker` makes every decompile fail with `Docker command not found`.
+- **`--project`, never `--directory`.** `--project` keeps the client's workspace as the server's launch cwd; `--directory` would chdir into this checkout and make it the only decompilable directory.
+- **`--frozen`.** Keeps a client-launched server from rewriting the tracked `uv.lock`. A missing or broken `.venv` is still rebuilt automatically.
+- **The three empty roots.** Empty means "unset", which is what selects the cwd-relative defaults: the allowed input root becomes the client's launch cwd and artifacts go to `./decompiled` under it. Writing them explicitly also neutralises any stale `DECOMP_MCP_*_ROOT` export left in your shell profile.
+
 The same config is available as `.mcp.json.example`.
 
-Codex can also read MCP servers from `~/.codex/config.toml`; see `.codex.config.toml.example`. That example sets a longer `tool_timeout_sec` because Ghidra decompilation can run longer than Codex's default MCP tool timeout.
+Codex can also read MCP servers from `~/.codex/config.toml`; see `.codex.config.toml.example`, or run `./setup.sh --client=codex`. That example sets a longer `tool_timeout_sec` because Ghidra decompilation can run longer than Codex's default MCP tool timeout.
 
 For Claude Desktop and chat clients that cannot read returned local paths by themselves, use `.mcp.claude-desktop.json.example`. It starts both:
 
@@ -275,7 +329,7 @@ Never commit API keys or place them in project files.
 Unit and Docker/Ghidra integration tests:
 
 ```bash
-uv run pytest tests/unit tests/integration/test_docker_decompile.py
+uv run --extra dev pytest tests/unit tests/integration/test_docker_decompile.py
 ```
 
 Full mandatory test suite, including live LLM E2E:
@@ -284,7 +338,7 @@ Full mandatory test suite, including live LLM E2E:
 DECOMP_MCP_LLM_API_KEY="..." \
 DECOMP_MCP_LLM_BASE_URL="https://example.invalid" \
 DECOMP_MCP_LLM_MODEL="gpt-5.4-mini" \
-uv run pytest
+uv run --extra dev pytest
 ```
 
 The Docker integration tests build the image and run both container-server and host docker-worker flows. The LLM E2E test intentionally fails if `DECOMP_MCP_LLM_API_KEY` or `DECOMP_MCP_LLM_BASE_URL` is missing.

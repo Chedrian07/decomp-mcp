@@ -17,11 +17,20 @@ MCP client
 
 The MCP server accepts a host `binary_path`, validates it against `DECOMP_MCP_ALLOWED_INPUT_ROOTS`, mounts the binary's parent directory read-only as `/input`, mounts `DECOMP_MCP_HOST_OUTPUT_ROOT` as `/output`, and returns host artifact paths.
 
-Use `.mcp.json.example` for this mode. It configures only the `decomp` MCP server because these clients can read returned artifact paths with their own file tools.
+Use `./setup.sh` for this mode. It builds the worker image, writes `.mcp.json`, and verifies the whole chain with a real decompile:
 
-For Codex CLI or Codex Desktop, you can also add the TOML snippet from `.codex.config.toml.example` to `~/.codex/config.toml`. The TOML example keeps the workspace cwd behavior and sets a longer MCP `tool_timeout_sec` for Ghidra jobs.
+```bash
+./setup.sh                                  # configure this checkout
+./setup.sh --target /path/to/workspace --skip-build   # configure another workspace
+```
+
+The generated config contains only the `decomp` MCP server, because these clients read returned artifact paths with their own file tools. `./setup.sh --print-config` prints it without writing anything.
+
+For Codex CLI or Codex Desktop, run `./setup.sh --client=codex`, or add the TOML snippet from `.codex.config.toml.example` to `~/.codex/config.toml` by hand. The TOML example keeps the workspace cwd behavior and sets a longer MCP `tool_timeout_sec` for Ghidra jobs.
 
 The coding-agent config does not need `DECOMP_MCP_ALLOWED_INPUT_ROOTS` or `DECOMP_MCP_HOST_OUTPUT_ROOT`. When those variables are unset, `decomp-mcp` allows files under the MCP server launch cwd and writes artifacts to `./decompiled`. Use `uv run --project /path/to/decomp-mcp decomp-mcp`, not `uv --directory /path/to/decomp-mcp run decomp-mcp`, so the launch cwd remains the client workspace.
+
+The manual equivalent:
 
 ```bash
 docker build --platform linux/amd64 -t decomp-mcp:0.1.0 .

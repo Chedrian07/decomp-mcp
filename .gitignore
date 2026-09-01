@@ -10,3 +10,9 @@ tests/samples/hello
 binaries/
 decompiled/
 .scratch/
+
+# Written by ./setup.sh; contains machine-specific absolute paths.
+.mcp.json
+.mcp.json.bak.*
+.decomp-setup/
+.claude/settings.local.json

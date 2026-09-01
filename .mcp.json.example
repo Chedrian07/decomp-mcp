@@ -1,13 +1,22 @@
 {
   "mcpServers": {
     "decomp": {
-      "command": "uv",
+      "command": "/absolute/path/to/uv",
       "args": [
         "run",
+        "--frozen",
         "--project",
         "/Users/me/decomp-mcp",
         "decomp-mcp"
-      ]
+      ],
+      "env": {
+        "DECOMP_MCP_EXECUTION_MODE": "docker-worker",
+        "DECOMP_MCP_DOCKER_IMAGE": "decomp-mcp:0.1.0",
+        "DECOMP_MCP_DOCKER_COMMAND": "/absolute/path/to/docker",
+        "DECOMP_MCP_ALLOWED_INPUT_ROOTS": "",
+        "DECOMP_MCP_HOST_OUTPUT_ROOT": "",
+        "DECOMP_MCP_OUTPUT_ROOT": ""
+      }
     }
   }
 }
