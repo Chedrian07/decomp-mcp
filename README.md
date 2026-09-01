@@ -326,6 +326,8 @@ Never commit API keys or place them in project files.
 
 ## Local Tests
 
+This repository has no CI. These commands are the only gate, so run them before you push.
+
 Unit and Docker/Ghidra integration tests:
 
 ```bash
@@ -342,5 +344,19 @@ uv run --extra dev pytest
 ```
 
 The Docker integration tests build the image and run both container-server and host docker-worker flows. The LLM E2E test intentionally fails if `DECOMP_MCP_LLM_API_KEY` or `DECOMP_MCP_LLM_BASE_URL` is missing.
+
+`tests/unit/test_setup_script.py` covers `setup.sh` without needing Docker: it parses the script with `bash -n`, rejects bash-4-only syntax that macOS's bash 3.2 cannot run, checks `--help` under a POSIX `sh`, and drives a fake `docker` CLI. It also runs `shellcheck -S style` when `shellcheck` is installed; findings differ between releases, so 0.11.0 is the reference:
+
+```bash
+docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 -S style setup.sh
+```
+
+Changes to `setup.sh` should additionally be exercised on Linux, since macOS cannot reach those paths. Copying the repo to a path that is bind-mounted identically inside and outside lets the worker's own mounts resolve against the host daemon:
+
+```bash
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /private/tmp/decomp-linux:/private/tmp/decomp-linux \
+  -w /private/tmp/decomp-linux debian:bookworm-slim ./setup.sh
+```
 
 Secrets are read from environment variables only and are not written to artifacts or logs.

@@ -41,6 +41,34 @@ def test_setup_script_parses_under_bash() -> None:
     assert completed.returncode == 0, completed.stderr
 
 
+SHELLCHECK_REFERENCE = (0, 11)
+
+
+def _shellcheck_version() -> tuple[int, ...] | None:
+    exe = shutil.which("shellcheck")
+    if exe is None:
+        return None
+    out = subprocess.run([exe, "--version"], text=True, capture_output=True, check=False).stdout
+    found = re.search(r"^version:\s*v?(\d+(?:\.\d+)*)", out, re.MULTILINE)
+    return tuple(int(part) for part in found.group(1).split(".")) if found else None
+
+
+@pytest.mark.skipif(
+    (_shellcheck_version() or (0,)) < SHELLCHECK_REFERENCE,
+    reason=f"needs shellcheck >= {'.'.join(map(str, SHELLCHECK_REFERENCE))}",
+)
+def test_setup_script_passes_shellcheck() -> None:
+    # There is no CI, so this is the only thing that lints setup.sh. Findings
+    # differ between shellcheck releases - 0.10 reports SC2015 where 0.11 does
+    # not - so older versions are skipped rather than failing the suite.
+    # The reference run is:
+    #   docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.11.0 -S style setup.sh
+    completed = subprocess.run(
+        ["shellcheck", "-S", "style", str(SETUP_SH)], text=True, capture_output=True, check=False
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
 def test_setup_script_avoids_bash4_only_constructs() -> None:
     # macOS ships /bin/bash 3.2 and a BSD userland, so these must never appear.
     # shellcheck cannot catch them: it accepts all of them in bash dialect.
