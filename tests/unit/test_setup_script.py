@@ -247,3 +247,50 @@ def test_nonexistent_input_root_is_rejected(tmp_path: Path) -> None:
     completed = run_setup("--dry-run", f"--input-root={tmp_path / 'nope'}")
     assert completed.returncode == 1
     assert "does not exist" in completed.stderr
+
+
+FAKE_DOCKER = """#!/bin/sh
+# A docker CLI with no buildx plugin, i.e. the legacy builder.
+case "$1 $2" in
+  "version --format") echo "29.4.0"; exit 0 ;;
+  "info --format") echo "x86_64"; exit 0 ;;
+  "image inspect") echo "amd64/linux"; exit 0 ;;
+  "buildx version") echo "docker: unknown command: docker buildx" >&2; exit 1 ;;
+esac
+if [ "$1" = "build" ]; then
+  for arg in "$@"; do
+    case $arg in
+      --progress*) echo "unknown flag: --progress" >&2; exit 125 ;;
+    esac
+  done
+  echo "Step 1/2 : FROM scratch"
+  echo "Successfully built deadbeef"
+  exit 0
+fi
+exit 0
+"""
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv is required for a build run")
+def test_build_omits_progress_flag_without_buildx(tmp_path: Path) -> None:
+    # A CLI without the buildx plugin rejects --progress, which is a BuildKit
+    # flag. The legacy builder still honours --platform, so the build must run.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "docker"
+    fake.write_text(FAKE_DOCKER)
+    fake.chmod(0o755)
+
+    target = tmp_path / "target"
+    target.mkdir()
+    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}")
+    completed = subprocess.run(
+        ["/bin/bash", str(SETUP_SH), "--no-color", "--smoke=none", f"--target={target}"],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert "unknown flag: --progress" not in completed.stdout + completed.stderr
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert (target / ".mcp.json").is_file()

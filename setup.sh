@@ -695,14 +695,22 @@ else
     if [ -z "$(image_arch)" ]; then
       info "first build downloads ~1.2 GB (Ghidra, jadx, JDK 21); this takes a few minutes"
     fi
-    BUILD_ARGS="--platform linux/amd64 --progress=plain"
+    BUILD_ARGS="--platform linux/amd64"
+    # --progress is a BuildKit flag. A CLI without the buildx plugin (static
+    # install, podman-docker, older packages) falls back to the legacy builder
+    # and rejects it outright. Legacy still honours --platform, so only the
+    # progress formatting is lost.
+    if "$DOCKER_BIN" buildx version >/dev/null 2>&1; then
+      BUILD_ARGS="$BUILD_ARGS --progress=plain"
+    fi
     if [ "$OPT_REBUILD" -eq 1 ]; then BUILD_ARGS="$BUILD_ARGS --no-cache --pull"; fi
     BUILD_RC=0
     # shellcheck disable=SC2086
     "$DOCKER_BIN" build $BUILD_ARGS -f "$REPO_DIR/Dockerfile" -t "$OPT_IMAGE" "$REPO_DIR" 2>&1 |
       tee "$BUILD_LOG" |
       awk -v pre="      $C_DIM" -v post="$C_RESET" \
-        '/^#[0-9]+ (\[|DONE|CACHED|ERROR)/ { print pre $0 post; fflush() }' || BUILD_RC=$?
+        '/^#[0-9]+ (\[|DONE|CACHED|ERROR)/ || /^Step [0-9]+\/[0-9]+ :/ || /^Successfully / \
+           { print pre $0 post; fflush() }' || BUILD_RC=$?
     ARCH=$(image_arch)
     if [ "$BUILD_RC" -ne 0 ]; then
       # Falling back to an already-built image is only defensible when the build
